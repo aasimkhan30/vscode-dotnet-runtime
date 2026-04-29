@@ -42,6 +42,7 @@ import { promisify } from 'util';
 import { IEventStream } from '../EventStream/EventStream';
 import { TelemetryUtilities } from '../EventStream/TelemetryUtilities';
 import { IDotnetAcquireResult } from '../IDotnetAcquireResult';
+import { IDotnetFindPathContext } from '../IDotnetFindPathContext';
 import { IExtensionState } from '../IExtensionState';
 import { IVSCodeExtensionContext } from '../IVSCodeExtensionContext';
 import { CommandExecutor } from '../Utils/CommandExecutor';
@@ -148,6 +149,15 @@ export class DotnetCoreAcquisitionWorker implements IDotnetCoreAcquisitionWorker
     public async getSimilarExistingInstall(context: IAcquisitionWorkerContext): Promise<IDotnetAcquireResult | null>
     {
         const possibleInstallWithSameMajorMinor = getInstallFromContext(context);
+        const requestedVersionHasPatch = possibleInstallWithSameMajorMinor.version.split('.').length > 2 && (possibleInstallWithSameMajorMinor.installMode === 'sdk' ?
+            versionUtils.isFullySpecifiedVersion(possibleInstallWithSameMajorMinor.version, context.eventStream, context) :
+            versionUtils.getRuntimePatchVersionString(possibleInstallWithSameMajorMinor.version, context.eventStream, context) !== null);
+        const requestedVersionRequirement =
+        {
+            acquireContext: context.acquisitionContext,
+            versionSpecRequirement: possibleInstallWithSameMajorMinor.installMode === 'sdk' ? 'equal' : 'greater_than_or_equal'
+        } as IDotnetFindPathContext;
+        const conditionValidator = new DotnetConditionValidator(context, this.utilityContext);
         const installedVersions = await InstallTrackerSingleton.getInstance(context.eventStream, context.extensionState).getExistingInstalls(context.installDirectoryProvider);
 
         for (const install of installedVersions)
@@ -156,7 +166,9 @@ export class DotnetCoreAcquisitionWorker implements IDotnetCoreAcquisitionWorker
                 install.dotnetInstall.architecture === possibleInstallWithSameMajorMinor.architecture &&
                 install.dotnetInstall.isGlobal === possibleInstallWithSameMajorMinor.isGlobal &&
                 versionUtils.getMajorMinor(install.dotnetInstall.version, context.eventStream, context) ===
-                versionUtils.getMajorMinor(possibleInstallWithSameMajorMinor.version, context.eventStream, context))
+                versionUtils.getMajorMinor(possibleInstallWithSameMajorMinor.version, context.eventStream, context) &&
+                (!requestedVersionHasPatch || conditionValidator.stringVersionMeetsRequirement(install.dotnetInstall.version,
+                    possibleInstallWithSameMajorMinor.version, requestedVersionRequirement)))
             {
                 // Requested version has already been installed.
                 const dotnetExePath = install.dotnetInstall.isGlobal ?
@@ -682,4 +694,3 @@ Other dependents remain.`));
         }
     }
 }
-

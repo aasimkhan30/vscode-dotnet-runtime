@@ -8,6 +8,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { DotnetCoreAcquisitionWorker } from '../../Acquisition/DotnetCoreAcquisitionWorker';
+import { GetDotnetInstallInfo } from '../../Acquisition/DotnetInstall';
 import { DotnetInstallMode } from '../../Acquisition/DotnetInstallMode';
 import { IAcquisitionInvoker } from '../../Acquisition/IAcquisitionInvoker';
 import { IAcquisitionWorkerContext } from '../../Acquisition/IAcquisitionWorkerContext';
@@ -222,6 +223,16 @@ suite('DotnetCoreAcquisitionWorker Unit Tests', function ()
         assert.equal(events.length, 1);
     }
 
+    async function trackInstallForOfflineLookup(extContext: MockExtensionContext, version: string, mode: DotnetInstallMode, architecture = os.arch())
+    {
+        await extContext.update(installedVersionsKey, [
+            {
+                dotnetInstall: GetDotnetInstallInfo(version, mode, 'local', architecture),
+                installingExtensions: ['test']
+            } as InstallRecord
+        ]);
+    }
+
     async function acquireAndUninstallAll(version: string, mode: DotnetInstallMode, type: DotnetInstallType)
     {
         const [eventStream, extContext] = setupStates();
@@ -294,6 +305,53 @@ suite('DotnetCoreAcquisitionWorker Unit Tests', function ()
         assert.isTrue(validatedEvent !== undefined || existingPromiseEvent !== undefined || existingInstallEvent !== undefined, `Either the lock was held and then the invoker realized the existing install was correct, or the promise existed beforehand and it awaited the existing promise.
 ${eventStream.events.map(event => event.eventName).join(', ')}`);
 
+    }).timeout(expectedTimeoutTime);
+
+    test('Similar existing install rejects lower fully specified runtime patch', async () =>
+    {
+        const [eventStream, extContext] = setupStates();
+        const architecture = os.arch();
+        const ctx = getMockAcquisitionContext('runtime', '10.0.7', expectedTimeoutTime, eventStream, extContext, architecture);
+        const acquisitionWorker = getMockAcquisitionWorker(ctx);
+        acquisitionWorker.enableNoInstallInvoker();
+
+        await trackInstallForOfflineLookup(extContext, '10.0.3', 'runtime', architecture);
+
+        const result = await acquisitionWorker.getSimilarExistingInstall(ctx);
+
+        assert.isNull(result);
+    }).timeout(expectedTimeoutTime);
+
+    test('Similar existing install accepts higher fully specified runtime patch', async () =>
+    {
+        const [eventStream, extContext] = setupStates();
+        const architecture = os.arch();
+        const installedVersion = '10.0.8';
+        const ctx = getMockAcquisitionContext('runtime', '10.0.7', expectedTimeoutTime, eventStream, extContext, architecture);
+        const acquisitionWorker = getMockAcquisitionWorker(ctx);
+        acquisitionWorker.enableNoInstallInvoker();
+
+        await trackInstallForOfflineLookup(extContext, installedVersion, 'runtime', architecture);
+
+        const result = await acquisitionWorker.getSimilarExistingInstall(ctx);
+
+        assert.equal(result?.dotnetPath, getExpectedPath(`${installedVersion}~${architecture}`, 'runtime'));
+    }).timeout(expectedTimeoutTime);
+
+    test('Similar existing install keeps major minor fallback for broad runtime request', async () =>
+    {
+        const [eventStream, extContext] = setupStates();
+        const architecture = os.arch();
+        const installedVersion = '10.0.3';
+        const ctx = getMockAcquisitionContext('runtime', '10.0', expectedTimeoutTime, eventStream, extContext, architecture);
+        const acquisitionWorker = getMockAcquisitionWorker(ctx);
+        acquisitionWorker.enableNoInstallInvoker();
+
+        await trackInstallForOfflineLookup(extContext, installedVersion, 'runtime', architecture);
+
+        const result = await acquisitionWorker.getSimilarExistingInstall(ctx);
+
+        assert.equal(result?.dotnetPath, getExpectedPath(`${installedVersion}~${architecture}`, 'runtime'));
     }).timeout(expectedTimeoutTime);
 
     test('Acquire Multiple Versions and UninstallAll', async () =>
